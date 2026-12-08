@@ -60,7 +60,24 @@ def _text(node) -> str:
     return ""
 
 
-async def search(query: str, limit: int = None) -> list[SearchResult]:
+def _pick_english(nodes):
+    """From a node (or list of per-language nodes), return the English one if
+    present, else the first. CN/KR/EP documents often carry several languages."""
+    if isinstance(nodes, dict):
+        nodes = [nodes]
+    if not isinstance(nodes, list) or not nodes:
+        return None
+    for node in nodes:
+        if isinstance(node, dict) and node.get("@lang") == "en":
+            return node
+    return nodes[0]
+
+
+async def search(query: str, limit: int = None, country: str = None,
+                 label: str = "EPO") -> list[SearchResult]:
+    """Search EPO's worldwide (DOCDB) database. `country` (e.g. "CN", "KR")
+    restricts results to that office's publications, so they aren't crowded
+    out of the top results by EP/US/WO documents."""
     if not config.EPO_OPS_KEY or not config.EPO_OPS_SECRET:
         return []
 
@@ -70,6 +87,8 @@ async def search(query: str, limit: int = None) -> list[SearchResult]:
     # from a patent's title/abstract can still be found.
     expanded = expand_query(query)
     cql = f'ti="{query}" or ab="{query}" or ti all "{expanded}" or ab all "{expanded}"'
+    if country:
+        cql = f"({cql}) and pn={country}"
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -90,8 +109,8 @@ async def search(query: str, limit: int = None) -> list[SearchResult]:
             data = resp.json()
     except Exception as exc:  # noqa: BLE001 - soft error, don't crash the whole search
         return [SearchResult(
-            source="EPO", kind="patent", external_id="", title="",
-            snippet="", url="", error=f"EPO OPS request failed: {exc}",
+            source=label, kind="patent", external_id="", title="",
+            snippet="", url="", error=f"{label} request failed: {exc}",
         )]
 
     results = []
@@ -112,24 +131,16 @@ async def search(query: str, limit: int = None) -> list[SearchResult]:
             kind = doc.get("@kind", "") or ""
             biblio = doc.get("bibliographic-data", {})
 
-            title = ""
-            for t in biblio.get("invention-title", []) if isinstance(
-                biblio.get("invention-title"), list
-            ) else [biblio.get("invention-title")]:
-                if t:
-                    title = _text(t)
-                    break
+            title = _text(_pick_english(biblio.get("invention-title")))
 
             abstract = ""
-            abstract_node = doc.get("abstract")
-            if isinstance(abstract_node, list):
-                abstract_node = abstract_node[0] if abstract_node else None
-            if abstract_node:
+            abstract_node = _pick_english(doc.get("abstract"))
+            if isinstance(abstract_node, dict):
                 abstract = _text(abstract_node.get("p"))
 
             pub_number = f"{country}{doc_id}{kind}"
             results.append(SearchResult(
-                source="EPO",
+                source=label,
                 kind="patent",
                 external_id=pub_number,
                 title=title,
@@ -142,8 +153,8 @@ async def search(query: str, limit: int = None) -> list[SearchResult]:
             ))
     except Exception as exc:  # noqa: BLE001 - EPO's response shape varies; degrade gracefully
         results.append(SearchResult(
-            source="EPO", kind="patent", external_id="", title="",
-            snippet="", url="", error=f"EPO OPS response could not be parsed: {exc}",
+            source=label, kind="patent", external_id="", title="",
+            snippet="", url="", error=f"{label} response could not be parsed: {exc}",
         ))
 
     return results

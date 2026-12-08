@@ -29,21 +29,35 @@ class SearchRequest(BaseModel):
     description: str = ""
 
 
+_EPO_ENABLED = bool(config.EPO_OPS_KEY and config.EPO_OPS_SECRET)
 SOURCE_STATUS = {
     "PatentsView (US patents)": bool(config.PATENTSVIEW_API_KEY),
-    "EPO OPS (international patents)": bool(config.EPO_OPS_KEY and config.EPO_OPS_SECRET),
+    "EPO OPS (international patents)": _EPO_ENABLED,
+    "China patents (CNIPA, via EPO OPS)": _EPO_ENABLED,
+    "Korea patents (KIPO, via EPO OPS)": _EPO_ENABLED,
     "Semantic Scholar (academic literature)": True,
 }
 
 
 async def run_search(query: str) -> list:
+    # CN/KR run before the general EPO search so that, if a CN/KR document
+    # shows up in both, the country-labelled copy is the one kept.
     tasks = [
         patentsview.search(query),
+        epo_ops.search(query, country="CN", label="China (CNIPA)"),
+        epo_ops.search(query, country="KR", label="Korea (KIPO)"),
         epo_ops.search(query),
         semantic_scholar.search(query),
     ]
     results_per_source = await asyncio.gather(*tasks)
-    combined = [r for sub in results_per_source for r in sub]
+    combined = []
+    seen_ids = set()
+    for r in (r for sub in results_per_source for r in sub):
+        if r.external_id:
+            if r.external_id in seen_ids:
+                continue
+            seen_ids.add(r.external_id)
+        combined.append(r)
     # Ranking is CPU-bound (TF-IDF + LSA); run it in a worker thread so it
     # doesn't block the event loop from handling other concurrent requests.
     return await asyncio.to_thread(rank_results, query, combined)
