@@ -10,7 +10,7 @@ import time
 import httpx
 
 from .. import config
-from ..query_expansion import expand_query
+from ..query_expansion import expand_query, extract_keywords
 from .base import SearchResult
 
 TOKEN_URL = "https://ops.epo.org/3.2/auth/accesstoken"
@@ -87,26 +87,42 @@ async def search(query: str, limit: int = None, country: str = None,
     # from a patent's title/abstract can still be found.
     expanded = expand_query(query)
     cql = f'ti="{query}" or ab="{query}" or ti all "{expanded}" or ab all "{expanded}"'
+    queries = [cql]
     if country:
-        cql = f"({cql}) and pn={country}"
+        queries = [f"({cql}) and pn={country}"]
+        # Smaller offices (e.g. IN) have far fewer documents in EPO's database
+        # and often only an English title, no abstract, so requiring every
+        # word of the idea rarely matches. If the strict query finds nothing,
+        # relax to the leading keywords (taken from the idea's title first).
+        kws = extract_keywords(query)
+        for n in (4, 2):
+            terms = " ".join(kws[:n])
+            relaxed = f'(ti all "{terms}" or ab all "{terms}") and pn={country}'
+            if terms and relaxed not in queries:
+                queries.append(relaxed)
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             token = await _get_access_token(client)
-            resp = await client.get(
-                SEARCH_URL,
-                params={"q": cql, "Range": f"1-{limit}"},
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                },
-            )
-            # EPO OPS returns 404 (not an empty 200) when a search matches zero
-            # results — treat that as "no results" rather than a failure.
-            if resp.status_code == 404:
+            data = None
+            for q in queries:
+                resp = await client.get(
+                    SEARCH_URL,
+                    params={"q": q, "Range": f"1-{limit}"},
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                    },
+                )
+                # EPO OPS returns 404 (not an empty 200) when a search matches
+                # zero results — try the next, looser query (if any).
+                if resp.status_code == 404:
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            if data is None:
                 return []
-            resp.raise_for_status()
-            data = resp.json()
     except Exception as exc:  # noqa: BLE001 - soft error, don't crash the whole search
         return [SearchResult(
             source=label, kind="patent", external_id="", title="",

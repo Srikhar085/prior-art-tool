@@ -19,6 +19,19 @@ MAX_SYNONYMS_PER_WORD = 1
 MAX_EXPANSION_WORDS = 8
 
 
+def extract_keywords(query: str) -> list[str]:
+    """Significant words of the query, lowercased, de-duplicated, in order."""
+    seen = set()
+    result = []
+    for word in re.findall(r"[A-Za-z]+", query):
+        word = word.lower()
+        if word in _STOPWORDS or len(word) <= 2 or word in seen:
+            continue
+        seen.add(word)
+        result.append(word)
+    return result
+
+
 def expand_query(query: str) -> str:
     """Return the query with a handful of WordNet synonyms appended for its
     significant words, for use as a broader/looser search query. Falls back
