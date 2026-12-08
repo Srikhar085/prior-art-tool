@@ -40,7 +40,7 @@ Next time, you only need: `source .venv/bin/activate` then
 | Source | Covers | Key required |
 |---|---|---|
 | [PatentsView](https://patentsview.org/apis/keyrequest) | US patents (full text) | `PATENTSVIEW_API_KEY` |
-| [EPO Open Patent Services](https://developers.epo.org) | International patents, plus dedicated China (CN) and Korea (KR) searches using EPO's English titles/abstracts | `EPO_OPS_KEY` + `EPO_OPS_SECRET` |
+| [EPO Open Patent Services](https://developers.epo.org) | International patents, plus dedicated China (CN), Korea (KR), Japan (JP) and India (IN) searches using EPO's English titles/abstracts | `EPO_OPS_KEY` + `EPO_OPS_SECRET` |
 | [Semantic Scholar](https://www.semanticscholar.org/product/api) | Academic papers / non-patent literature | none (optional `SEMANTIC_SCHOLAR_API_KEY` for higher limits) |
 
 Sources without a configured key are skipped automatically — the app still

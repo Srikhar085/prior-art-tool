@@ -30,22 +30,31 @@ class SearchRequest(BaseModel):
 
 
 _EPO_ENABLED = bool(config.EPO_OPS_KEY and config.EPO_OPS_SECRET)
+
+# National patent offices searched via EPO OPS with a country filter:
+# (country code, result label, "Configured sources" panel label).
+EPO_COUNTRY_SEARCHES = [
+    ("CN", "China (CNIPA)", "China patents (CNIPA, via EPO OPS)"),
+    ("KR", "Korea (KIPO)", "Korea patents (KIPO, via EPO OPS)"),
+    ("JP", "Japan (JPO)", "Japan patents (JPO, via EPO OPS)"),
+    ("IN", "India (IPO)", "India patents (IPO, via EPO OPS)"),
+]
+
 SOURCE_STATUS = {
     "PatentsView (US patents)": bool(config.PATENTSVIEW_API_KEY),
     "EPO OPS (international patents)": _EPO_ENABLED,
-    "China patents (CNIPA, via EPO OPS)": _EPO_ENABLED,
-    "Korea patents (KIPO, via EPO OPS)": _EPO_ENABLED,
+    **{panel_label: _EPO_ENABLED for _, _, panel_label in EPO_COUNTRY_SEARCHES},
     "Semantic Scholar (academic literature)": True,
 }
 
 
 async def run_search(query: str) -> list:
-    # CN/KR run before the general EPO search so that, if a CN/KR document
-    # shows up in both, the country-labelled copy is the one kept.
+    # Country searches run before the general EPO search so that, if a
+    # document shows up in both, the country-labelled copy is the one kept.
     tasks = [
         patentsview.search(query),
-        epo_ops.search(query, country="CN", label="China (CNIPA)"),
-        epo_ops.search(query, country="KR", label="Korea (KIPO)"),
+        *(epo_ops.search(query, country=code, label=label)
+          for code, label, _ in EPO_COUNTRY_SEARCHES),
         epo_ops.search(query),
         semantic_scholar.search(query),
     ]
